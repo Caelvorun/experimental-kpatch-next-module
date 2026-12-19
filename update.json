@@ -1,6 +1,6 @@
 {
-  "versionCode": 1,
-  "version": "",
-  "zipUrl": "https://github.com/KernelSU-Next/KPatch-Next-Module/releases/download/latest/KPatch-Next-Module.zip",
-  "changelog": "https://raw.githubusercontent.com/KernelSU-Next/KPatch-Next-Module/main/CHANGELOG.md"
+  "versionCode": 22,
+  "version": "v0.1.1",
+  "zipUrl": "https://github.com/Caelvorun/experimental-kpatch-next-module/releases/download/v0.1.1/KPatch-Next-EXP-0.1.1.zip",
+  "changelog": "https://raw.githubusercontent.com/Caelvorun/experimental-kpatch-next-module/main/CHANGELOG.md"
 }
