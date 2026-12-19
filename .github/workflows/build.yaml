@@ -112,6 +112,7 @@ jobs:
           python3 - <<'PY'
           import struct
           hdr = bytearray(1024)
+          hdr[0:2] = b"MZ"
           hdr[4:8] = struct.pack("<I", 0x14000001)
           hdr[16:24] = struct.pack("<Q", 71 * 1024 * 1024)
           hdr[56:60] = b"ARM\x64"
