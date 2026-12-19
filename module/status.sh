@@ -6,6 +6,7 @@ PATH="$MODDIR/bin:$PATH"
 
 PROP_FILE="$MODDIR/module.prop"
 PROP_BAK="$PROP_FILE.bak"
+STATE_FILE="$KPNDIR/upgrade_state"
 
 set_prop() {
     local prop="$1"
@@ -24,6 +25,12 @@ set_prop() {
 restore_prop_if_needed() {
     grep -q "^id=" "$PROP_FILE" && return
     [ -f "$PROP_BAK" ] && cat "$PROP_BAK" > "$PROP_FILE"
+}
+
+read_state_val() {
+    local key="$1"
+    [ -f "$STATE_FILE" ] || return 0
+    sed -n "s/^${key}=//p" "$STATE_FILE" | head -n 1 | tr -d '\r'
 }
 
 # self cleanup if module removed improperly
@@ -49,6 +56,19 @@ if [ -n "$(kpatch hello)" ]; then
     [ -z "$REHOOK_MODE" ] && REHOOK_MODE="enabled"
 
     string="$active | kpmodule: $KPM_COUNT 💉 | rehook: $REHOOK_MODE 🪝"
+fi
+
+if [ -f "$STATE_FILE" ]; then
+    UP_STATUS=$(read_state_val "status")
+    NEED_REPATCH=$(read_state_val "need_repatch")
+    NEED_REBOOT=$(read_state_val "need_reboot")
+    if [ "$UP_STATUS" = "abi_incompatible" ]; then
+        string="$string | ABI mismatch ⚠️"
+    elif [ "$NEED_REPATCH" = "true" ] && [ "$UP_STATUS" = "backend_upgrade" ]; then
+        string="$string | re-patch needed 🔄"
+    elif [ "$NEED_REBOOT" = "true" ]; then
+        string="$string | reboot needed 🔁"
+    fi
 fi
 
 restore_prop_if_needed

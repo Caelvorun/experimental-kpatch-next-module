@@ -27,6 +27,66 @@ async function updateStatus() {
     }
     notInstalled.classList.toggle('hidden', version);
     working.classList.toggle('hidden', !version);
+    await updateUpgradeBanner(version);
+}
+
+function parseKeyVal(text) {
+    const out = {};
+    String(text || '').split('\n').forEach(line => {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.includes('=')) return;
+        const idx = trimmed.indexOf('=');
+        out[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + 1).trim();
+    });
+    return out;
+}
+
+async function updateUpgradeBanner(runningVersion) {
+    const banner = document.getElementById('upgrade-banner');
+    const titleEl = document.getElementById('upgrade-banner-title');
+    const detailEl = document.getElementById('upgrade-banner-detail');
+    const repatchBtn = document.getElementById('upgrade-repatch-btn');
+    if (!banner || !titleEl || !detailEl || !repatchBtn) return;
+
+    let state = {};
+    if (import.meta.env.DEV) {
+        state = { status: 'backend_upgrade', old_backend_ver: '0.13.15', new_backend_ver: '0.13.16', need_repatch: 'true', need_reboot: 'true' };
+    } else {
+        const res = await exec(`cat ${persistDir}/upgrade_state 2>/dev/null || true`);
+        state = parseKeyVal(res.stdout);
+    }
+
+    const stagedVer = await patchModule.getStagedKpimgVersion();
+    const currentVer = runningVersion || state.kernel_kpver || state.old_backend_ver || '';
+    const diff = patchModule.classifyBackendDiff(runningVersion || '', stagedVer);
+
+    let show = false;
+    let title = '';
+    let detail = '';
+    let showRepatch = true;
+
+    if (state.status === 'abi_incompatible' || diff === 'abi_incompatible') {
+        show = true;
+        title = getString('title_backend_abi_incompatible');
+        detail = getString('msg_upgrade_abi_detail', currentVer || getString('msg_unknown'), stagedVer || state.new_backend_ver || getString('msg_unknown'));
+    } else if (diff === 'backend_upgrade' || (state.status === 'backend_upgrade' && state.need_repatch === 'true')) {
+        show = true;
+        title = getString('title_backend_upgrade');
+        detail = getString('msg_upgrade_repatch_detail', currentVer || getString('msg_unknown'), stagedVer || state.new_backend_ver || getString('msg_unknown'));
+    } else if (state.need_reboot === 'true' && state.need_repatch === 'false') {
+        show = true;
+        showRepatch = false;
+        title = getString('title_reboot_required');
+        detail = getString('msg_upgrade_reboot_detail', stagedVer || state.new_backend_ver || getString('msg_unknown'));
+    }
+
+    if (show) {
+        titleEl.textContent = title;
+        detailEl.textContent = detail;
+        repatchBtn.style.display = showRepatch ? '' : 'none';
+        repatchBtn.onclick = () => document.getElementById('patch-btn')?.click();
+    }
+    banner.classList.toggle('hidden', !show);
 }
 
 export function escapeShell(cmd) {
