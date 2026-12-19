@@ -846,3 +846,31 @@ md-dialog .checkbox-item {
         justify-content: space-between;
     }
 }
+
+#load-module-msg,
+#install-module-msg {
+    white-space: pre-line;
+}
+
+.kpm-batch-summary {
+    font-weight: 500;
+    margin-bottom: 10px;
+}
+
+.kpm-batch-items {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 45vh;
+    overflow-y: auto;
+    font-size: 0.9em;
+    word-break: break-word;
+}
+
+.kpm-batch-item {
+    line-height: 1.35;
+}
+
+.kpm-batch-fail {
+    color: var(--md-sys-color-error);
+}
