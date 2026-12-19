@@ -112,4 +112,10 @@
     <string name="msg_kernel_new_backend">New backend available: %1$s → %2$s. Reboot after patching and check older KPM ABI compatibility.</string>
     <string name="msg_kernel_abi_incompatible">Warning: kernel backend %1$s and new backend %2$s have incompatible major/minor ABI; verify older KPMs.</string>
     <string name="msg_patch_reboot_kpm_note">Note: reboot to activate the new backend; unload older KPMs if ABI issues occur.</string>
+    <string name="title_batch_import_result">Batch Import Result</string>
+    <string name="title_batch_embed_result">Batch Embed Result</string>
+    <string name="msg_batch_summary">Succeeded: %1$s, Failed: %2$s</string>
+    <string name="msg_batch_skipped_invalid">%1$s invalid or incompatible file(s) skipped.</string>
+    <string name="msg_modules_to_load">Load %1$s modules: %2$s?</string>
+    <string name="msg_modules_to_install">Install %1$s modules for the next boot: %2$s?</string>
 </resources>

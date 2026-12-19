@@ -112,4 +112,10 @@
     <string name="msg_kernel_new_backend">有新后端可用：%1$s → %2$s，修补完成后需重启生效（旧 KPM 请确认 ABI 兼容）。</string>
     <string name="msg_kernel_abi_incompatible">警告：内核后端 %1$s 与新后端 %2$s 主/次版本 ABI 不兼容，重新修补后请核查旧 KPM。</string>
     <string name="msg_patch_reboot_kpm_note">提示：请重启设备以启用新后端；旧 KPM 若出现 ABI 异常请卸载后重试。</string>
+    <string name="title_batch_import_result">批量导入结果</string>
+    <string name="title_batch_embed_result">批量嵌入结果</string>
+    <string name="msg_batch_summary">成功：%1$s，失败：%2$s</string>
+    <string name="msg_batch_skipped_invalid">已跳过 %1$s 个无效或不兼容文件。</string>
+    <string name="msg_modules_to_load">将加载以下 %1$s 个模块：%2$s？</string>
+    <string name="msg_modules_to_install">安装以下 %1$s 个模块，下一次启动时加载：%2$s？</string>
 </resources>

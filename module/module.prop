@@ -1,7 +1,7 @@
 id=KPatch-Next
 name=KPatch-Next-EXP
-version=v0.1.3
-versionCode=24
+version=v0.1.4
+versionCode=25
 author=rifsxd, KOWX712, 741afb7
 description=Standalone implementation of KPM support for Magisk/KernelSU
 banner=banner.png

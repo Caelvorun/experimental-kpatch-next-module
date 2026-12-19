@@ -26,7 +26,10 @@ jobs:
           set -euo pipefail
           test "$(git hash-object webui/index.js)" = "acaa1e6d352867564b12020c7da7f013e45373d6"
           grep -Fq 'function getAbiBadge(module)' webui/page/kpm.js
-          test "$(git hash-object webui/page/patch.js)" = "5e56dd3b009524dd91e9c8ad2836e6d6a1af3717"
+          grep -Fq 'input.multiple = multiple;' webui/page/kpm.js
+          grep -Fq 'buildEmbedPatchArgs(' webui/page/patch.js
+          grep -Fq 'validateKpmMetadata(' webui/page/kpm.js
+          grep -Fq 'validateKpmMetadata(' webui/page/patch.js
           test "$(git hash-object webui/route.js)" = "31179747cc1214aa8671b28b12cc51ee559f9030"
           sh -n module/customize.sh
           sh -n module/patch/boot_patch.sh
@@ -37,9 +40,9 @@ jobs:
           ! grep -Fq 'Hot update webui' module/customize.sh
           grep -Fq "margin: auto !important" webui/styles.css
           grep -Fq "md-outlined-text-field:focus-within" webui/styles.css
-          grep -Fq "version=v0.1.3" module/module.prop
-          grep -Fq "versionCode=24" module/module.prop
-          echo "Navigation and original actions preserved; boot_patch.sh and v0.1.3 metadata verified."
+          grep -Fq "version=v0.1.4" module/module.prop
+          grep -Fq "versionCode=25" module/module.prop
+          echo "Navigation and original actions preserved; boot_patch.sh and v0.1.4 metadata verified."
 
       - name: Checkout pinned EXP core (v0.13.17)
         uses: actions/checkout@v4
@@ -79,7 +82,7 @@ jobs:
             grep -F '__kp_symbol_is_su_allow_uid'
           mkdir -p module/bin
           cp core/kernel/kpimg module/bin/kpimg
-          printf 'Module version: v0.1.3 (versionCode 24)\n' > module/BUILD-PROVENANCE.txt
+          printf 'Module version: v0.1.4 (versionCode 25)\n' > module/BUILD-PROVENANCE.txt
           printf 'KPIMG/source SHA: %s (v0.13.17)\n' "$(git -C core rev-parse HEAD)" >> module/BUILD-PROVENANCE.txt
           printf 'Magiskboot source: topjohnwu/Magisk v31.1\n' >> module/BUILD-PROVENANCE.txt
           printf '%s\n' 'Core includes Nohello ABI, KPM security log redaction/parameter erasure, early imglen truncation check, and bmax121/KernelPatch 0.13.17 fixes (#354, af2b31c6); no KPM binary bundled.' >> module/BUILD-PROVENANCE.txt
@@ -164,9 +167,12 @@ jobs:
           node --check webui/page/patch.js
           node --check webui/route.js
           node --check webui/tests/nav-consistency.test.mjs
+          node --check webui/page/kpm-batch.js
           node --check webui/tests/kpm-card-abi.test.mjs
+          node --check webui/tests/kpm-multi-import.test.mjs
           node webui/tests/nav-consistency.test.mjs
           node webui/tests/kpm-card-abi.test.mjs
+          node webui/tests/kpm-multi-import.test.mjs
           cd webui
           pnpm install --frozen-lockfile
           pnpm build
@@ -184,15 +190,15 @@ jobs:
           test -s module/bin/kptools
           test -s module/bin/magiskboot
           test -s module/webroot/index.html
-          grep -Fq 'version=v0.1.3' module/module.prop
-          grep -Fq 'versionCode=24' module/module.prop
-          (cd module && zip -q -r ../KPatch-Next-EXP-0.1.3.zip .)
-          unzip -t KPatch-Next-EXP-0.1.3.zip | tail -1
-          sha256sum KPatch-Next-EXP-0.1.3.zip
+          grep -Fq 'version=v0.1.4' module/module.prop
+          grep -Fq 'versionCode=25' module/module.prop
+          (cd module && zip -q -r ../KPatch-Next-EXP-0.1.4.zip .)
+          unzip -t KPatch-Next-EXP-0.1.4.zip | tail -1
+          sha256sum KPatch-Next-EXP-0.1.4.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KPatch-Next-EXP-0.1.3
-          path: KPatch-Next-EXP-0.1.3.zip
+          name: KPatch-Next-EXP-0.1.4
+          path: KPatch-Next-EXP-0.1.4.zip
           if-no-files-found: error
           retention-days: 30

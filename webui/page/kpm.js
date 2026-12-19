@@ -2,6 +2,12 @@ import { exec, spawn, toast } from 'kernelsu-alt';
 import { modDir, persistDir, initInfo, MAX_CHUNK_SIZE, escapeShell, linkRedirect } from '../index.js';
 import { getString } from '../language.js';
 import { setupPullToRefresh } from '../pull-to-refresh.js';
+import {
+    isValidKpmModuleName,
+    validateKpmMetadata,
+    processKpmBatch,
+    formatBatchItemLine,
+} from './kpm-batch.js';
 
 let allKpms = [];
 let searchQuery = '';
@@ -15,8 +21,10 @@ function getInstalledKpmDir() {
 function parseModuleInfo(output) {
     const moduleInfo = {};
     output.trim().split('\n').forEach(line => {
-        const [key, ...valueParts] = line.split('=');
-        if (key) moduleInfo[key] = valueParts.join('=');
+        const trimmed = line.trim();
+        if (!trimmed || (trimmed.startsWith('[') && trimmed.endsWith(']'))) return;
+        const [key, ...valueParts] = trimmed.split('=');
+        if (key) moduleInfo[key.trim()] = valueParts.join('=').trim();
     });
     return moduleInfo;
 }
@@ -53,14 +61,13 @@ function isEmbeddedModule(module) {
 }
 
 function isValidInstalledModuleName(name) {
-    return typeof name === 'string' && name.length > 0 && name.length < 128 &&
-        name !== '.' && name !== '..' && !/[\\/\x00-\x1f\x7f]/.test(name);
+    return isValidKpmModuleName(name);
 }
 
 async function getKpmInfo(path) {
     const result = await exec(`kptools -l -M ${escapeShell(path)}`, { env: { PATH: `${modDir}/bin` } });
     if (import.meta.env.DEV) {
-        result.stdout = 'name=Test Module\nversion=1.0.0\ndescription=This is a test module\nauthor=KOWX712\nlicense=MIT\nargs=test';
+        result.stdout = 'name=Test Module\nversion=1.0.0\ndescription=This is a test module\nauthor=KOWX712\nlicense=MIT\nargs=test\nabi=1';
         result.errno = 0;
     }
     if (result.errno !== 0) return null;
@@ -259,6 +266,27 @@ function openRemoveDialog(module) {
     dialog.show();
 }
 
+function openBatchReportDialog(title, results) {
+    const dialog = document.getElementById('kpm-batch-report-dialog');
+    if (!dialog) return;
+
+    const succeeded = results.filter(item => item.ok).length;
+    const failed = results.length - succeeded;
+
+    dialog.querySelector('[slot=headline]').textContent = title || getString('title_batch_import_result');
+    const summaryEl = dialog.querySelector('#kpm-batch-summary');
+    summaryEl.textContent = getString('msg_batch_summary', String(succeeded), String(failed));
+
+    const listEl = dialog.querySelector('#kpm-batch-items');
+    listEl.innerHTML = results.map(item => {
+        const statusClass = item.ok ? 'kpm-batch-ok' : 'kpm-batch-fail';
+        return `<div class="kpm-batch-item ${statusClass}">${escapeHtml(formatBatchItemLine(item))}</div>`;
+    }).join('');
+
+    dialog.querySelector('.confirm').onclick = () => dialog.close();
+    dialog.show();
+}
+
 function renderKpmList() {
     const container = document.getElementById('kpm-list');
     container.innerHTML = '';
@@ -419,15 +447,17 @@ function checkFileUploadApi() {
     }
 }
 
-async function handleFileUpload(accept, containerId, onSelected) {
+async function handleFileUpload(accept, containerId, onSelected, options = {}) {
     checkFileUploadApi();
+    const multiple = Boolean(options && options.multiple);
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
+    input.multiple = multiple;
     input.onchange = async (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        if (accept && !file.name.endsWith(accept)) {
+        const files = Array.from(e.target.files || []);
+        if (files.length === 0) return;
+        if (!multiple && accept && !files[0].name.toLowerCase().endsWith(accept.toLowerCase())) {
             toast(getString('msg_please_select_file', accept));
             return;
         }
@@ -435,10 +465,13 @@ async function handleFileUpload(accept, containerId, onSelected) {
         const abortController = new AbortController();
         const loadingCard = document.createElement('div');
         loadingCard.className = 'card module-card';
+        const initialTitle = files.length > 1
+            ? `(1/${files.length}) ${files[0].name}`
+            : files[0].name;
         loadingCard.innerHTML = `
             <div class="module-card-header flex-header">
                 <div class="header-info">
-                    <div class="module-card-title">${escapeHtml(file.name)}</div>
+                    <div class="module-card-title" id="upload-file-title">${escapeHtml(initialTitle)}</div>
                     <div class="module-card-subtitle" id="upload-progress-text">${escapeHtml(getString('msg_please_wait'))}</div>
                 </div>
                 <md-outlined-icon-button id="cancel-upload" aria-label="${escapeHtml(getString('button_cancel'))}">
@@ -449,16 +482,30 @@ async function handleFileUpload(accept, containerId, onSelected) {
         `;
         document.getElementById(containerId).prepend(loadingCard);
 
+        const titleEl = loadingCard.querySelector('#upload-file-title');
         const progressBar = loadingCard.querySelector('md-linear-progress');
         const progressText = loadingCard.querySelector('#upload-progress-text');
         loadingCard.querySelector('#cancel-upload').onclick = () => abortController.abort();
 
-        try {
-            await onSelected(file, percent => {
+        const progressController = {
+            setFile(fileName, index, total) {
+                titleEl.textContent = total > 1 ? `(${index + 1}/${total}) ${fileName}` : fileName;
+                progressBar.indeterminate = true;
+                progressText.textContent = getString('msg_please_wait');
+            },
+            setProgress(percent) {
                 progressBar.value = percent;
                 progressBar.indeterminate = false;
-                progressText.textContent = getString('msg_uploading', `${Math.round(percent * 100)}%`);
-            }, abortController.signal);
+                progressText.textContent = `${getString('msg_uploading')}${Math.round(percent * 100)}%`;
+            },
+        };
+
+        try {
+            if (multiple) {
+                await onSelected(files, progressController, abortController.signal);
+            } else {
+                await onSelected(files[0], percent => progressController.setProgress(percent), abortController.signal);
+            }
         } catch (err) {
             toast(err.name === 'AbortError' ? getString('msg_upload_cancelled') : getString('msg_error', err.message));
         } finally {
@@ -468,29 +515,105 @@ async function handleFileUpload(accept, containerId, onSelected) {
     input.click();
 }
 
-async function prepareUpload(file, onProgress, signal) {
+async function prepareBatchUploads(files, { mode, progress, signal }) {
     const tmpDir = `${modDir}/tmp`;
-    const tmpPath = `${tmpDir}/upload.kpm`;
     await exec(`mkdir -p ${escapeShell(tmpDir)} && rm -rf ${escapeShell(tmpDir)}/*`);
-    await uploadFile(file, tmpPath, onProgress, signal);
-    return { tmpDir, tmpPath, info: await getKpmInfo(tmpPath) };
+    const batchNames = new Set();
+    const stamp = Date.now();
+
+    const batch = await processKpmBatch(files, {
+        accept: '.kpm',
+        signal,
+        onFileStart(file, idx, total) {
+            progress.setFile(file.name, idx, total);
+        },
+        async processFile(file, idx) {
+            const rand = Math.random().toString(36).slice(2, 8);
+            const tmpPath = `${tmpDir}/kpm_${stamp}_${idx}_${rand}.kpm`;
+            try {
+                await uploadFile(file, tmpPath, percent => progress.setProgress(percent), signal);
+            } catch (err) {
+                await exec(`rm -f ${escapeShell(tmpPath)}`);
+                throw err;
+            }
+
+            const info = await getKpmInfo(tmpPath);
+            const validation = validateKpmMetadata(info, {
+                mode,
+                existingNames: batchNames,
+            });
+            if (!validation.ok) {
+                await exec(`rm -f ${escapeShell(tmpPath)}`);
+                return {
+                    ok: false,
+                    name: info?.name && info.name !== '(null)' ? info.name : undefined,
+                    reason: validation.reason,
+                    message: validation.message,
+                };
+            }
+
+            batchNames.add(validation.name);
+            return {
+                ok: true,
+                name: validation.name,
+                tmpPath,
+                info: Object.assign({}, info, {
+                    name: validation.name,
+                    version: validation.version,
+                }),
+            };
+        },
+    });
+
+    return Object.assign({ tmpDir }, batch);
+}
+
+function buildBatchConfirmMessage(singleKey, multiKey, succeeded, failed) {
+    if (succeeded.length === 1 && failed.length === 0) {
+        return getString(singleKey, succeeded[0].name);
+    }
+    const names = succeeded.map(item => item.name).join(', ');
+    let msg = getString(multiKey, String(succeeded.length), names);
+    if (failed.length > 0) {
+        msg += `\n${getString('msg_batch_skipped_invalid', String(failed.length))}`;
+    }
+    return msg;
 }
 
 async function uploadAndLoadModule() {
     const loadBtn = document.getElementById('load');
-    handleFileUpload('.kpm', 'kpm-list', async (file, onProgress, signal) => {
+    handleFileUpload('.kpm', 'kpm-list', async (files, progress, signal) => {
         loadBtn.classList.add('hide');
         const tmpDir = `${modDir}/tmp`;
         try {
-            const { tmpPath, info } = await prepareUpload(file, onProgress, signal);
-            if (!info || !info.name) {
-                toast(getString('msg_failed_get_module_info'));
+            const { succeeded, failed, aborted } = await prepareBatchUploads(files, {
+                mode: 'load',
+                progress,
+                signal,
+            });
+            if (aborted) {
                 await exec(`rm -rf ${escapeShell(tmpDir)}`);
+                toast(getString('msg_upload_cancelled'));
+                return;
+            }
+            if (succeeded.length === 0) {
+                await exec(`rm -rf ${escapeShell(tmpDir)}`);
+                if (failed.length === 1) {
+                    toast(failed[0].message || getString('msg_failed_get_module_info'));
+                } else {
+                    toast(getString('msg_batch_summary', '0', String(failed.length)));
+                    openBatchReportDialog(getString('title_batch_import_result'), failed);
+                }
                 return;
             }
 
             const dialog = document.getElementById('load-dialog');
-            dialog.querySelector('#load-module-msg').textContent = getString('msg_module_loaded', info.name);
+            dialog.querySelector('#load-module-msg').textContent = buildBatchConfirmMessage(
+                'msg_module_loaded',
+                'msg_modules_to_load',
+                succeeded,
+                failed
+            );
             const checkbox = dialog.querySelector('md-checkbox');
             checkbox.checked = false;
             dialog.querySelector('.cancel').onclick = () => {
@@ -500,17 +623,54 @@ async function uploadAndLoadModule() {
             const confirm = dialog.querySelector('.confirm');
             confirm.onclick = async () => {
                 confirm.disabled = true;
+                const finalResults = [...failed];
                 try {
-                    const success = await loadModule(tmpPath);
-                    if (success) {
-                        if (!checkbox.checked) {
-                            const legacyDir = `${persistDir}/kpm`;
-                            await exec(`mkdir -p ${escapeShell(legacyDir)} && cp -f ${escapeShell(tmpPath)} ${escapeShell(`${legacyDir}/${info.name}.kpm`)}`);
+                    const legacyDir = `${persistDir}/kpm`;
+                    for (const item of succeeded) {
+                        try {
+                            const success = await loadModule(item.tmpPath);
+                            if (success) {
+                                if (!checkbox.checked) {
+                                    await exec(`mkdir -p ${escapeShell(legacyDir)} && cp -f ${escapeShell(item.tmpPath)} ${escapeShell(`${legacyDir}/${item.name}.kpm`)}`);
+                                }
+                                finalResults.push({
+                                    fileName: item.fileName,
+                                    name: item.name,
+                                    ok: true,
+                                });
+                            } else {
+                                finalResults.push({
+                                    fileName: item.fileName,
+                                    name: item.name,
+                                    ok: false,
+                                    reason: 'load_failed',
+                                    message: getString('msg_failed_load_module', item.name),
+                                });
+                            }
+                        } catch (err) {
+                            finalResults.push({
+                                fileName: item.fileName,
+                                name: item.name,
+                                ok: false,
+                                reason: 'load_error',
+                                message: err?.message || getString('msg_failed_load_module', item.name),
+                            });
                         }
-                        toast(getString('msg_successfully_loaded', info.name));
-                        await refreshKpmList();
+                    }
+
+                    const okItems = finalResults.filter(r => r.ok);
+                    const failItems = finalResults.filter(r => !r.ok);
+                    if (finalResults.length === 1 && okItems.length === 1) {
+                        toast(getString('msg_successfully_loaded', okItems[0].name));
+                    } else if (finalResults.length === 1 && failItems.length === 1) {
+                        toast(failItems[0].message || getString('msg_failed_load_module', failItems[0].name || failItems[0].fileName));
                     } else {
-                        toast(getString('msg_failed_load_module', info.name));
+                        toast(getString('msg_batch_summary', String(okItems.length), String(failItems.length)));
+                        openBatchReportDialog(getString('title_batch_import_result'), finalResults);
+                    }
+                    if (okItems.length > 0) {
+                        await refreshKpmList();
+                        initInfo();
                     }
                 } finally {
                     await exec(`rm -rf ${escapeShell(tmpDir)}`);
@@ -525,24 +685,43 @@ async function uploadAndLoadModule() {
         } finally {
             loadBtn.classList.remove('hide');
         }
-    });
+    }, { multiple: true });
 }
 
 async function uploadAndInstallModule() {
     const loadBtn = document.getElementById('load');
-    handleFileUpload('.kpm', 'kpm-list', async (file, onProgress, signal) => {
+    handleFileUpload('.kpm', 'kpm-list', async (files, progress, signal) => {
         loadBtn.classList.add('hide');
         const tmpDir = `${modDir}/tmp`;
         try {
-            const { tmpPath, info } = await prepareUpload(file, onProgress, signal);
-            if (!info || !isValidInstalledModuleName(info.name)) {
-                toast(getString('msg_invalid_kpm_name'));
+            const { succeeded, failed, aborted } = await prepareBatchUploads(files, {
+                mode: 'install',
+                progress,
+                signal,
+            });
+            if (aborted) {
                 await exec(`rm -rf ${escapeShell(tmpDir)}`);
+                toast(getString('msg_upload_cancelled'));
+                return;
+            }
+            if (succeeded.length === 0) {
+                await exec(`rm -rf ${escapeShell(tmpDir)}`);
+                if (failed.length === 1) {
+                    toast(failed[0].message || getString('msg_invalid_kpm_name'));
+                } else {
+                    toast(getString('msg_batch_summary', '0', String(failed.length)));
+                    openBatchReportDialog(getString('title_batch_import_result'), failed);
+                }
                 return;
             }
 
             const dialog = document.getElementById('install-dialog');
-            dialog.querySelector('#install-module-msg').textContent = getString('msg_install_module', info.name);
+            dialog.querySelector('#install-module-msg').textContent = buildBatchConfirmMessage(
+                'msg_install_module',
+                'msg_modules_to_install',
+                succeeded,
+                failed
+            );
             dialog.querySelector('.cancel').onclick = () => {
                 dialog.close();
                 exec(`rm -rf ${escapeShell(tmpDir)}`);
@@ -550,17 +729,55 @@ async function uploadAndInstallModule() {
             const confirm = dialog.querySelector('.confirm');
             confirm.onclick = async () => {
                 confirm.disabled = true;
-                const targetDir = `${getInstalledKpmDir()}/${info.name}`;
-                const target = `${targetDir}/${info.name}.kpm`;
-                const staged = `${target}.new`;
+                const finalResults = [...failed];
                 try {
-                    const result = await exec(`mkdir -p ${escapeShell(targetDir)} && cp -f ${escapeShell(tmpPath)} ${escapeShell(staged)} && chmod 600 ${escapeShell(staged)} && mv -f ${escapeShell(staged)} ${escapeShell(target)}`);
-                    if (result.errno === 0) {
-                        toast(getString('msg_successfully_installed', info.name));
-                        await refreshKpmList();
+                    for (const item of succeeded) {
+                        const targetDir = `${getInstalledKpmDir()}/${item.name}`;
+                        const target = `${targetDir}/${item.name}.kpm`;
+                        const staged = `${target}.new`;
+                        try {
+                            const result = await exec(`mkdir -p ${escapeShell(targetDir)} && cp -f ${escapeShell(item.tmpPath)} ${escapeShell(staged)} && chmod 600 ${escapeShell(staged)} && mv -f ${escapeShell(staged)} ${escapeShell(target)}`);
+                            if (result.errno === 0) {
+                                finalResults.push({
+                                    fileName: item.fileName,
+                                    name: item.name,
+                                    ok: true,
+                                });
+                            } else {
+                                await exec(`rm -f ${escapeShell(staged)}`);
+                                finalResults.push({
+                                    fileName: item.fileName,
+                                    name: item.name,
+                                    ok: false,
+                                    reason: 'install_failed',
+                                    message: getString('msg_failed_install_module', item.name),
+                                });
+                            }
+                        } catch (err) {
+                            await exec(`rm -f ${escapeShell(staged)}`);
+                            finalResults.push({
+                                fileName: item.fileName,
+                                name: item.name,
+                                ok: false,
+                                reason: 'install_error',
+                                message: err?.message || getString('msg_failed_install_module', item.name),
+                            });
+                        }
+                    }
+
+                    const okItems = finalResults.filter(r => r.ok);
+                    const failItems = finalResults.filter(r => !r.ok);
+                    if (finalResults.length === 1 && okItems.length === 1) {
+                        toast(getString('msg_successfully_installed', okItems[0].name));
+                    } else if (finalResults.length === 1 && failItems.length === 1) {
+                        toast(failItems[0].message || getString('msg_failed_install_module', failItems[0].name || failItems[0].fileName));
                     } else {
-                        await exec(`rm -f ${escapeShell(staged)}`);
-                        toast(getString('msg_failed_install_module', info.name));
+                        toast(getString('msg_batch_summary', String(okItems.length), String(failItems.length)));
+                        openBatchReportDialog(getString('title_batch_import_result'), finalResults);
+                    }
+                    if (okItems.length > 0) {
+                        await refreshKpmList();
+                        initInfo();
                     }
                 } finally {
                     await exec(`rm -rf ${escapeShell(tmpDir)}`);
@@ -575,7 +792,7 @@ async function uploadAndInstallModule() {
         } finally {
             loadBtn.classList.remove('hide');
         }
-    });
+    }, { multiple: true });
 }
 
 function openModeDialog() {
@@ -607,7 +824,7 @@ export function initKPMPage() {
     };
     closeBtn.onclick = () => {
         searchBar.classList.remove('show');
-        document.querySelectorAll('.search-bg').forEach(el => el.classList.remove('hide'));
+        document.querySelectorAll('.search-bg').forEach(el => el.classList.add('hide'));
         searchQuery = '';
         searchInput.blur();
         searchInput.value = '';
@@ -631,4 +848,4 @@ export function initKPMPage() {
     setupPullToRefresh(document.querySelector('#kpm-page .page-content'), refreshKpmList);
 }
 
-export { loadModule, refreshKpmList, handleFileUpload, uploadFile };
+export { loadModule, refreshKpmList, handleFileUpload, uploadFile, openBatchReportDialog, escapeHtml, getAbiBadge };
