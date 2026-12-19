@@ -33,15 +33,15 @@ jobs:
           ! grep -Fq 'Hot update webui' module/customize.sh
           grep -Fq "margin: auto !important" webui/styles.css
           grep -Fq "md-outlined-text-field:focus-within" webui/styles.css
-          grep -Fq "version=v0.1.1" module/module.prop
-          grep -Fq "versionCode=22" module/module.prop
-          echo "Navigation and original actions preserved; boot_patch.sh and v0.1.1 metadata verified."
+          grep -Fq "version=v0.1.2" module/module.prop
+          grep -Fq "versionCode=23" module/module.prop
+          echo "Navigation and original actions preserved; boot_patch.sh and v0.1.2 metadata verified."
 
-      - name: Checkout pinned EXP core (v0.13.15)
+      - name: Checkout pinned EXP core (v0.13.17)
         uses: actions/checkout@v4
         with:
           repository: Caelvorun/experimental-kpatch-next
-          ref: b2a2207c8d3d8926971f3301b2e468b44214be8b
+          ref: 23b8fba1e54a6f15d0a1f7e2992bf95819221460
           path: core
           submodules: recursive
 
@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C core rev-parse HEAD)" = "b2a2207c8d3d8926971f3301b2e468b44214be8b"
+          test "$(git -C core rev-parse HEAD)" = "23b8fba1e54a6f15d0a1f7e2992bf95819221460"
           python3 core/checks/check_kpm_data_hygiene.py
           cc -std=c11 -O2 -Wall -Wextra -Werror \
             -o /tmp/test_kpm_secure_wipe core/checks/test_kpm_secure_wipe.c
@@ -75,10 +75,10 @@ jobs:
             grep -F '__kp_symbol_is_su_allow_uid'
           mkdir -p module/bin
           cp core/kernel/kpimg module/bin/kpimg
-          printf 'Module version: v0.1.1 (versionCode 22)\n' > module/BUILD-PROVENANCE.txt
-          printf 'KPIMG/source SHA: %s (v0.13.15)\n' "$(git -C core rev-parse HEAD)" >> module/BUILD-PROVENANCE.txt
+          printf 'Module version: v0.1.2 (versionCode 23)\n' > module/BUILD-PROVENANCE.txt
+          printf 'KPIMG/source SHA: %s (v0.13.17)\n' "$(git -C core rev-parse HEAD)" >> module/BUILD-PROVENANCE.txt
           printf 'Magiskboot source: topjohnwu/Magisk v31.1\n' >> module/BUILD-PROVENANCE.txt
-          printf '%s\n' 'Core includes Nohello ABI, KPM security log redaction/parameter erasure, and early imglen truncation check; no KPM binary bundled.' >> module/BUILD-PROVENANCE.txt
+          printf '%s\n' 'Core includes Nohello ABI, KPM security log redaction/parameter erasure, early imglen truncation check, and bmax121/KernelPatch 0.13.17 fixes (#354, af2b31c6); no KPM binary bundled.' >> module/BUILD-PROVENANCE.txt
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
@@ -180,15 +180,15 @@ jobs:
           test -s module/bin/kptools
           test -s module/bin/magiskboot
           test -s module/webroot/index.html
-          grep -Fq 'version=v0.1.1' module/module.prop
-          grep -Fq 'versionCode=22' module/module.prop
-          (cd module && zip -q -r ../KPatch-Next-EXP-0.1.1.zip .)
-          unzip -t KPatch-Next-EXP-0.1.1.zip | tail -1
-          sha256sum KPatch-Next-EXP-0.1.1.zip
+          grep -Fq 'version=v0.1.2' module/module.prop
+          grep -Fq 'versionCode=23' module/module.prop
+          (cd module && zip -q -r ../KPatch-Next-EXP-0.1.2.zip .)
+          unzip -t KPatch-Next-EXP-0.1.2.zip | tail -1
+          sha256sum KPatch-Next-EXP-0.1.2.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KPatch-Next-EXP-0.1.1
-          path: KPatch-Next-EXP-0.1.1.zip
+          name: KPatch-Next-EXP-0.1.2
+          path: KPatch-Next-EXP-0.1.2.zip
           if-no-files-found: error
           retention-days: 30

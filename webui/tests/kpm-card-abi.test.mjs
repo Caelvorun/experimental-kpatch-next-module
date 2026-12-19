@@ -30,5 +30,5 @@ assert.ok(css.includes('--md-filled-tonal-icon-button-container-width: 48px'));
 assert.ok(css.includes('.module-card-title-row'));
 assert.ok(css.includes('.kpm-abi-badge'));
 assert.ok(css.includes('.module-switch-setting'));
-assert.ok(workflow.includes('b2a2207c8d3d8926971f3301b2e468b44214be8b'));
+assert.ok(workflow.includes('23b8fba1e54a6f15d0a1f7e2992bf95819221460'));
 console.log('KPM ABI metadata, M3 layout, control/remove/switch preservation: PASS');
