@@ -1,7 +1,13 @@
 import { exec, spawn, toast } from 'kernelsu-alt';
 import { modDir, escapeShell } from '../index.js';
-import { handleFileUpload, uploadFile } from './kpm.js';
+import { handleFileUpload, uploadFile, openBatchReportDialog, escapeHtml, getAbiBadge } from './kpm.js';
 import { getString } from '../language.js';
+import {
+    EXTRA_ITEM_MAX_NUM,
+    validateKpmMetadata,
+    processKpmBatch,
+    buildEmbedPatchArgs,
+} from './kpm-batch.js';
 
 function uInt2String(ver) {
     const val = typeof ver === 'string' ? parseInt(ver, 16) : ver;
@@ -191,6 +197,7 @@ async function parseBootimg() {
                             license: extra.license,
                             author: extra.author,
                             description: extra.description,
+                            abi: extra.abi || '',
                             isNew: false
                         });
                     }
@@ -257,17 +264,21 @@ function renderKpmList() {
     const createCard = (item, index, isNew) => {
         const card = document.createElement('div');
         card.className = 'card module-card';
+        const abiBadge = getAbiBadge(item);
         card.innerHTML = `
             <div class="module-card-header">
                 <div class="flex-header">
-                    <div class="module-card-title">${item.name}</div>
-                    ${isNew ? '' : '<div class="tag">' + getString('info_embedded') + '</div>'}
+                    <div class="module-card-title-row">
+                        <div class="module-card-title">${escapeHtml(item.name)}</div>
+                        ${abiBadge}
+                    </div>
+                    ${isNew ? '' : '<div class="tag">' + escapeHtml(getString('info_embedded')) + '</div>'}
                 </div>
-                <div class="module-card-subtitle">${item.version}, ${getString('info_author', item.author || getString('msg_unknown'))}</div>
-                <div class="module-card-subtitle">${getString('info_args', item.args ? item.args : '(null)')}</div>
+                <div class="module-card-subtitle">${escapeHtml(item.version || getString('msg_unknown'))}, ${escapeHtml(getString('info_author', item.author || getString('msg_unknown')))}</div>
+                <div class="module-card-subtitle">${escapeHtml(getString('info_args', item.args ? item.args : '(null)'))}</div>
             </div>
             <div class="module-card-content">
-                <div class="module-card-text">${item.description || getString('info_no_description')}</div>
+                <div class="module-card-text">${escapeHtml(item.description || getString('info_no_description'))}</div>
             </div>
             <md-divider></md-divider>
             <div class="module-card-actions">
@@ -283,7 +294,10 @@ function renderKpmList() {
         card.querySelector('.control').onclick = () => openOptionDialog(item);
         card.querySelector('.unload').onclick = () => {
             if (isNew) {
-                newExtras.splice(index, 1);
+                const [removed] = newExtras.splice(index, 1);
+                if (removed && removed.fileName) {
+                    exec(`rm -f ${escapeShell(`${modDir}/tmp/${removed.fileName}`)}`);
+                }
             } else {
                 existedExtras.splice(index, 1);
             }
@@ -330,53 +344,108 @@ function openOptionDialog(item) {
 async function embedKPM() {
     const embedBtn = document.getElementById('embed');
     const startBtn = document.getElementById('start');
-    handleFileUpload('.kpm', 'kpm-embed-list', async (file, onProgress, signal) => {
+    handleFileUpload('.kpm', 'kpm-embed-list', async (files, progress, signal) => {
         embedBtn.disabled = true;
         startBtn.disabled = true;
-
-        // Generate random filename
-        const randName = Math.random().toString(36).substring(7) + '.kpm';
-        const tmpPath = `${modDir}/tmp/${randName}`;
+        const existingNames = new Set([
+            ...existedExtras.map(item => item.name),
+            ...newExtras.map(item => item.name),
+        ]);
+        let currentEmbeddedCount = existedExtras.length + newExtras.length;
+        const stamp = Date.now();
 
         try {
-            await uploadFile(file, tmpPath, onProgress, signal);
-        } catch (e) {
-            exec(`rm -f ${tmpPath}`);
-            throw e;
+            const { results, succeeded, failed, aborted } = await processKpmBatch(files, {
+                accept: '.kpm',
+                signal,
+                onFileStart(file, idx, total) {
+                    progress.setFile(file.name, idx, total);
+                },
+                async processFile(file, idx) {
+                    const rand = Math.random().toString(36).slice(2, 8);
+                    const randName = `embed_${stamp}_${idx}_${rand}.kpm`;
+                    const tmpPath = `${modDir}/tmp/${randName}`;
+
+                    try {
+                        await uploadFile(file, tmpPath, percent => progress.setProgress(percent), signal);
+                    } catch (err) {
+                        await exec(`rm -f ${escapeShell(tmpPath)}`);
+                        throw err;
+                    }
+
+                    const result = await exec(`kptools -l -M ${escapeShell(randName)}`, {
+                        cwd: `${modDir}/tmp`,
+                        env: { PATH: `${modDir}/bin:$PATH` }
+                    });
+
+                    if (result.errno) {
+                        await exec(`rm -f ${escapeShell(tmpPath)}`);
+                        return {
+                            ok: false,
+                            reason: 'invalid_kpm',
+                            message: getString('msg_invalid_kpm_file'),
+                        };
+                    }
+
+                    const ini = parseIni(result.stdout);
+                    const validation = validateKpmMetadata(ini.kpm, {
+                        mode: 'embed',
+                        existingNames,
+                        currentEmbeddedCount,
+                        maxEmbeddedCount: EXTRA_ITEM_MAX_NUM,
+                    });
+
+                    if (!validation.ok) {
+                        await exec(`rm -f ${escapeShell(tmpPath)}`);
+                        return {
+                            ok: false,
+                            name: ini.kpm?.name && ini.kpm.name !== '(null)' ? ini.kpm.name : undefined,
+                            reason: validation.reason,
+                            message: validation.message,
+                        };
+                    }
+
+                    existingNames.add(validation.name);
+                    currentEmbeddedCount += 1;
+                    newExtras.push({
+                        type: 'KPM',
+                        name: validation.name,
+                        event: 'pre-kernel-init', // default
+                        args: '',
+                        version: validation.version,
+                        license: ini.kpm.license,
+                        author: ini.kpm.author,
+                        description: ini.kpm.description,
+                        abi: ini.kpm.abi || '',
+                        fileName: randName,
+                        isNew: true
+                    });
+
+                    return {
+                        ok: true,
+                        name: validation.name,
+                        fileName: file.name,
+                    };
+                },
+            });
+
+            if (succeeded.length > 0) {
+                renderKpmList();
+            }
+
+            if (aborted) {
+                toast(getString('msg_upload_cancelled'));
+            } else if (results.length === 1 && failed.length === 1) {
+                toast(failed[0].message || getString('msg_invalid_kpm_file'));
+            } else if (results.length > 1 || failed.length > 0) {
+                toast(getString('msg_batch_summary', String(succeeded.length), String(failed.length)));
+                openBatchReportDialog(getString('title_batch_embed_result'), results);
+            }
         } finally {
             embedBtn.disabled = false;
             startBtn.disabled = false;
         }
-
-        const result = await exec(`kptools -l -M "${randName}"`, {
-            cwd: `${modDir}/tmp`,
-            env: { PATH: `${modDir}/bin:$PATH` }
-        });
-
-        if (result.errno) {
-            toast(getString('msg_invalid_kpm_file'));
-            return;
-        }
-
-        const ini = parseIni(result.stdout);
-        if (ini.kpm) {
-            newExtras.push({
-                type: 'KPM',
-                name: ini.kpm.name,
-                event: 'pre-kernel-init', // default
-                args: '',
-                version: ini.kpm.version,
-                license: ini.kpm.license,
-                author: ini.kpm.author,
-                description: ini.kpm.description,
-                fileName: randName,
-                isNew: true
-            });
-            renderKpmList();
-        } else {
-            toast(getString('msg_could_not_parse_kpm'));
-        }
-    });
+    }, { multiple: true });
 }
 
 function patch(type) {
@@ -394,32 +463,12 @@ function patch(type) {
         return;
     }
 
-    let args = ['sh'];
+    let args;
     if (type === "patch") {
-        args.push(
-            `${modDir}/patch/boot_patch.sh`,
-            bootDev,
-            flashToDevice.selected ? 'true' : 'false'
-        );
-
-        // New kpm
-        newExtras.forEach(extra => {
-            args.push('-M', `${modDir}/tmp/${extra.fileName}`);
-            if (extra.args) args.push('-A', escapeShell(extra.args));
-            if (extra.event) args.push('-V', extra.event);
-            args.push('-T', 'kpm');
-        });
-
-        // Embeded kpm
-        existedExtras.forEach(extra => {
-            args.push('-E', extra.name);
-            if (extra.args) args.push('-A', escapeShell(extra.args));
-            if (extra.event) args.push('-V', extra.event);
-            args.push('-T', 'kpm');
-        });
+        args = buildEmbedPatchArgs(bootDev, flashToDevice.selected, modDir, newExtras, existedExtras);
     } else {
         // Unpatch logic
-        args.push(`${modDir}/patch/boot_unpatch.sh`, bootDev);
+        args = ['sh', `${modDir}/patch/boot_unpatch.sh`, bootDev];
     }
 
     const process = spawn(
