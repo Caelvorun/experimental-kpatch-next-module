@@ -1,4 +1,4 @@
-name: Clean v0.0.9 UI + Nohello ABI build
+name: Build KPatch-Next-EXP
 
 on:
   push:
@@ -17,10 +17,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout module based on upstream v0.0.9
+      - name: Checkout module
         uses: actions/checkout@v4
 
-      - name: Verify unmodified upstream runtime logic
+      - name: Verify module scripts, version, and UI invariants
         shell: bash
         run: |
           set -euo pipefail
@@ -29,17 +29,19 @@ jobs:
           test "$(git hash-object webui/page/patch.js)" = "1dc469accec499f294374600f92f55ba55796064"
           test "$(git hash-object webui/route.js)" = "31179747cc1214aa8671b28b12cc51ee559f9030"
           sh -n module/customize.sh
+          sh -n module/patch/boot_patch.sh
           ! grep -Fq 'Hot update webui' module/customize.sh
           grep -Fq "margin: auto !important" webui/styles.css
           grep -Fq "md-outlined-text-field:focus-within" webui/styles.css
-          grep -Fq "versionCode=21" module/module.prop
-          echo "Navigation and original actions preserved; M3 card and ABI badge updated."
+          grep -Fq "version=v0.1.1" module/module.prop
+          grep -Fq "versionCode=22" module/module.prop
+          echo "Navigation and original actions preserved; boot_patch.sh and v0.1.1 metadata verified."
 
-      - name: Checkout pinned ABI-fixed EXP core
+      - name: Checkout pinned EXP core (v0.13.15)
         uses: actions/checkout@v4
         with:
-          repository: Zhanfg/KPatch-Next-EXP
-          ref: e8286dea5e4e78e25f4a57178635d3b0ae00d577
+          repository: Caelvorun/experimental-kpatch-next
+          ref: b2a2207c8d3d8926971f3301b2e468b44214be8b
           path: core
           submodules: recursive
 
@@ -47,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C core rev-parse HEAD)" = "e8286dea5e4e78e25f4a57178635d3b0ae00d577"
+          test "$(git -C core rev-parse HEAD)" = "b2a2207c8d3d8926971f3301b2e468b44214be8b"
           python3 core/checks/check_kpm_data_hygiene.py
           cc -std=c11 -O2 -Wall -Wextra -Werror \
             -o /tmp/test_kpm_secure_wipe core/checks/test_kpm_secure_wipe.c
@@ -73,8 +75,10 @@ jobs:
             grep -F '__kp_symbol_is_su_allow_uid'
           mkdir -p module/bin
           cp core/kernel/kpimg module/bin/kpimg
-          printf 'KPIMG/source SHA: %s\n' "$(git -C core rev-parse HEAD)" > module/BUILD-PROVENANCE.txt
-          printf '%s\n' 'Core includes Nohello ABI and KPM security log redaction and parameter erasure; no KPM binary bundled.' >> module/BUILD-PROVENANCE.txt
+          printf 'Module version: v0.1.1 (versionCode 22)\n' > module/BUILD-PROVENANCE.txt
+          printf 'KPIMG/source SHA: %s (v0.13.15)\n' "$(git -C core rev-parse HEAD)" >> module/BUILD-PROVENANCE.txt
+          printf 'Magiskboot source: topjohnwu/Magisk v31.1\n' >> module/BUILD-PROVENANCE.txt
+          printf '%s\n' 'Core includes Nohello ABI, KPM security log redaction/parameter erasure, and early imglen truncation check; no KPM binary bundled.' >> module/BUILD-PROVENANCE.txt
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
@@ -104,18 +108,38 @@ jobs:
           cmake -S core/tools -B /tmp/kptools-abi-host -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/kptools-abi-host --parallel 2
           /tmp/kptools-abi-host/kptools -l -M core/kpms/demo-hello/hello.kpm | grep -Fxq 'abi=1'
+          # Host-side check: truncated ARM64 Image fails fast with truncation diagnostic.
+          python3 - <<'PY'
+          import struct
+          hdr = bytearray(1024)
+          hdr[0:2] = b"MZ"
+          hdr[4:8] = struct.pack("<I", 0x14000001)
+          hdr[16:24] = struct.pack("<Q", 71 * 1024 * 1024)
+          hdr[56:60] = b"ARM\x64"
+          open("/tmp/trunc_test.img", "wb").write(hdr)
+          PY
+          set +e
+          trunc_out=$(/tmp/kptools-abi-host/kptools -i /tmp/trunc_test.img -l 2>&1)
+          trunc_rc=$?
+          set -e
+          rm -f /tmp/trunc_test.img
+          echo "$trunc_out"
+          test "$trunc_rc" -ne 0
+          echo "$trunc_out" | grep -qi "truncated"
           sha256sum module/bin/kpimg module/bin/kptools module/bin/kpatch
 
-      - name: Get Magiskboot v30.6
+      - name: Get Magiskboot v31.1
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          gh release download v30.6 -R topjohnwu/Magisk -p 'Magisk*.apk' -O /tmp/magisk.apk
+          gh release download v31.1 -R topjohnwu/Magisk -p 'Magisk-v31.1.apk' -O /tmp/magisk.apk
+          echo "89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7  /tmp/magisk.apk" | sha256sum -c -
           unzip -p /tmp/magisk.apk 'lib/arm64-v8a/libmagiskboot.so' > module/bin/magiskboot
           test -s module/bin/magiskboot
           chmod 0755 module/bin/magiskboot
+          sha256sum module/bin/kpimg module/bin/kptools module/bin/kpatch module/bin/magiskboot | tee -a module/BUILD-PROVENANCE.txt
 
       - uses: pnpm/action-setup@v4
         with:
@@ -150,19 +174,21 @@ jobs:
           set -euo pipefail
           test -s module/module.prop
           test -s module/customize.sh
+          test -s module/patch/boot_patch.sh
           test -s module/bin/kpimg
           test -s module/bin/kpatch
           test -s module/bin/kptools
           test -s module/bin/magiskboot
           test -s module/webroot/index.html
-          grep -Fq 'versionCode=21' module/module.prop
-          (cd module && zip -q -r ../KPatch-Next-EXP-CleanUI-Nohello-r1-hotfix2-security.zip .)
-          unzip -t KPatch-Next-EXP-CleanUI-Nohello-r1-hotfix2-security.zip | tail -1
-          sha256sum KPatch-Next-EXP-CleanUI-Nohello-r1-hotfix2-security.zip
+          grep -Fq 'version=v0.1.1' module/module.prop
+          grep -Fq 'versionCode=22' module/module.prop
+          (cd module && zip -q -r ../KPatch-Next-EXP-0.1.1.zip .)
+          unzip -t KPatch-Next-EXP-0.1.1.zip | tail -1
+          sha256sum KPatch-Next-EXP-0.1.1.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KPatch-Next-EXP-CleanUI-Nohello-r1-hotfix2-security
-          path: KPatch-Next-EXP-CleanUI-Nohello-r1-hotfix2-security.zip
+          name: KPatch-Next-EXP-0.1.1
+          path: KPatch-Next-EXP-0.1.1.zip
           if-no-files-found: error
           retention-days: 30
