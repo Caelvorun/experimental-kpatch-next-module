@@ -100,4 +100,16 @@
     <string name="msg_error_loading_apps">Error loading apps: </string>
     <string name="msg_error_rendering_apps">Error rendering apps: </string>
     <string name="msg_unknown">Unknown</string>
+    <string name="title_backend_upgrade">New backend available — re-patch required</string>
+    <string name="title_backend_abi_incompatible">Backend ABI incompatible</string>
+    <string name="title_reboot_required">Reboot required</string>
+    <string name="button_repatch">Re-patch</string>
+    <string name="info_kernel_backend">Kernel backend: kpimg %1$s</string>
+    <string name="info_kernel_unpatched">Kernel status: unpatched</string>
+    <string name="msg_upgrade_repatch_detail">Current %1$s → New %2$s. Re-patch boot.img and reboot to activate; check older KPM ABI compatibility.</string>
+    <string name="msg_upgrade_abi_detail">Current %1$s is ABI-incompatible with %2$s! Keep a stock boot backup, re-patch, and verify older KPMs.</string>
+    <string name="msg_upgrade_reboot_detail">Backend %1$s is staged. Reboot to take effect and verify older KPM ABI compatibility.</string>
+    <string name="msg_kernel_new_backend">New backend available: %1$s → %2$s. Reboot after patching and check older KPM ABI compatibility.</string>
+    <string name="msg_kernel_abi_incompatible">Warning: kernel backend %1$s and new backend %2$s have incompatible major/minor ABI; verify older KPMs.</string>
+    <string name="msg_patch_reboot_kpm_note">Note: reboot to activate the new backend; unload older KPMs if ABI issues occur.</string>
 </resources>

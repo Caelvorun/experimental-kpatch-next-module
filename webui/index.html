@@ -108,6 +108,14 @@
                         </div>
                         <md-text-button id="uninstall" data-i18n="button_uninstall">Uninstall</md-text-button>
                     </div>
+                    <div class="card home-card warning-card content-padding hidden" id="upgrade-banner">
+                        <md-icon class="leading-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path d="M480-120q-150 0-255-105T120-480q0-150 105-255t255-105q106 0 191 54t131 146h-92q-40-57-100-88.5T480-760q-117 0-198.5 81.5T200-480q0 117 81.5 198.5T480-200q105 0 183.5-68T756-440h82q-15 137-117.5 228.5T480-120Zm-40-200v-200h80v200h-80Zm0-280v-80h80v80h-80Z"/></svg></md-icon>
+                        <div class="home-card-text">
+                            <div class="home-card-title" id="upgrade-banner-title" data-i18n="title_backend_upgrade">Backend upgrade available</div>
+                            <div class="home-card-subtitle" id="upgrade-banner-detail"></div>
+                        </div>
+                        <md-text-button id="upgrade-repatch-btn" data-i18n="button_repatch">Re-patch</md-text-button>
+                    </div>
                     <div class="card info-card content-padding" id="info">
                         <div class="info">
                             <div slot="title" data-i18n="info_kernel_version">Kernel version</div>
@@ -189,6 +197,8 @@
                     <div class="card content-padding animated animate-hidden" id="kernel">
                         <div class="card-title" slot="headline" data-i18n="title_kernel">Kernel</div>
                         <div id="kernel-info"></div>
+                        <div id="kernel-kpver"></div>
+                        <div id="kernel-upgrade-note"></div>
                     </div>
                     <div class="switch-card content-padding patch-only">
                         <label>

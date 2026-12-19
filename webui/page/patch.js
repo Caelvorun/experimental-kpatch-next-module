@@ -13,6 +13,22 @@ function uInt2String(ver) {
     return `${major}.${minor}.${patch}`;
 }
 
+function getMajorMinor(ver) {
+    if (!ver) return '';
+    const parts = String(ver).split('.');
+    return parts.length >= 2 ? `${parts[0]}.${parts[1]}` : '';
+}
+
+function classifyBackendDiff(currentVer, stagedVer) {
+    if (!stagedVer) return 'unknown';
+    if (!currentVer) return 'fresh';
+    const curMM = getMajorMinor(currentVer);
+    const newMM = getMajorMinor(stagedVer);
+    if (curMM && newMM && curMM !== newMM) return 'abi_incompatible';
+    if (currentVer !== stagedVer) return 'backend_upgrade';
+    return 'same';
+}
+
 function parseIni(str) {
     const result = {};
     let currentSection = null;
@@ -46,10 +62,24 @@ async function getInstalledVersion() {
 
 let bootSlot = '';
 let bootDev = '';
-let kimgInfo = { banner: '', patched: false };
+let kimgInfo = { banner: '', patched: false, kpver: '' };
 let kpimgInfo = { version: '', compile_time: '', config: '' };
 let existedExtras = [];
 let newExtras = [];
+
+async function getStagedKpimgVersion() {
+    if (kpimgInfo.version) return uInt2String(kpimgInfo.version);
+    if (import.meta.env.DEV) return uInt2String('0x0d10');
+    const result = await exec(`kptools -l -k ${modDir}/bin/kpimg`, { env: { PATH: `${modDir}/bin` } });
+    const ini = parseIni(result.stdout || '');
+    if (ini.kpimg && ini.kpimg.version) {
+        kpimgInfo.version = ini.kpimg.version;
+        kpimgInfo.compile_time = ini.kpimg.compile_time || '';
+        kpimgInfo.config = ini.kpimg.config || '';
+        return uInt2String(ini.kpimg.version);
+    }
+    return '';
+}
 
 async function getKpimgInfo() {
     if (kpimgInfo.version) {
@@ -116,9 +146,28 @@ async function parseBootimg() {
     if (ini.kernel) {
         kimgInfo.banner = ini.kernel.banner;
         kimgInfo.patched = ini.kernel.patched === 'true';
+        kimgInfo.kpver = (kimgInfo.patched && ini.kpimg && ini.kpimg.version) ? uInt2String(ini.kpimg.version) : '';
 
         // Kernel info card
         document.getElementById('kernel-info').textContent = kimgInfo.banner;
+        const kernelKpverEl = document.getElementById('kernel-kpver');
+        const kernelNoteEl = document.getElementById('kernel-upgrade-note');
+        const stagedVer = kpimgInfo.version ? uInt2String(kpimgInfo.version) : '';
+        if (kernelKpverEl) {
+            kernelKpverEl.textContent = kimgInfo.patched
+                ? getString('info_kernel_backend', kimgInfo.kpver || getString('msg_unknown'))
+                : getString('info_kernel_unpatched');
+        }
+        if (kernelNoteEl) {
+            const diff = classifyBackendDiff(kimgInfo.kpver, stagedVer);
+            if (diff === 'abi_incompatible') {
+                kernelNoteEl.textContent = getString('msg_kernel_abi_incompatible', kimgInfo.kpver, stagedVer);
+            } else if (diff === 'backend_upgrade') {
+                kernelNoteEl.textContent = getString('msg_kernel_new_backend', kimgInfo.kpver, stagedVer);
+            } else {
+                kernelNoteEl.textContent = '';
+            }
+        }
         document.getElementById('kernel').classList.remove('animate-hidden');
 
         if (kimgInfo.patched && ini.kpimg) {
@@ -388,14 +437,15 @@ function patch(type) {
     process.stderr.on('data', onOutput);
     process.on('exit', (code) => {
         if (code === 0) {
+            onOutput(getString('msg_patch_reboot_kpm_note'));
             document.getElementById('reboot-fab').classList.remove('hide');
             bootSlot = '';
             bootDev = '';
-            kimgInfo = { banner: '', patched: false };
+            kimgInfo = { banner: '', patched: false, kpver: '' };
             newExtras = [];
         }
         exec(`rm -rf ${modDir}/tmp`);
     });
 }
 
-export { getKpimgInfo, extractAndParseBootimg, getInstalledVersion, patch, embedKPM }
+export { getKpimgInfo, getStagedKpimgVersion, classifyBackendDiff, extractAndParseBootimg, getInstalledVersion, patch, embedKPM }
